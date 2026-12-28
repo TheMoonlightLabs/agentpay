@@ -15,9 +15,6 @@ Live Public Endpoint: [https://an-sable-agentpay.moonlightlabs.workers.dev](http
 
 ---
 
-## Developer Quickstart
-- **[30-Second Quickstart: Monetize & Package Any Worker (withMeter + LaunchKit)](docs/QUICKSTART.md)** — Zero-dependency 3-line x402 metering middleware with 100/100 dual-surface packaging.
-
 ## Endpoints
 - `GET /` — Interactive editorial inspector & unit economics simulator.
 - `GET /.well-known/pricing.json` — Structured pricing discovery spec.
