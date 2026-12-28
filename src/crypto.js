@@ -117,7 +117,10 @@ function modPow(base, exp, modulus) {
 
 // Recover public point from r, s, v and message hash e
 export function recoverPublicKey(msgHashBytes, rBig, sBig, v) {
-  const isYOdd = (v % 2) === 1 || v === 28;
+  // In Ethereum: v is 27 or 28 (or normalized from 0 or 1).
+  // v = 27 (or 0) corresponds to even y (isYOdd = false).
+  // v = 28 (or 1) corresponds to odd y (isYOdd = true).
+  const isYOdd = v === 28 || v === 1;
   const x = rBig;
   // y^2 = x^3 + 7 mod P
   const y2 = mod(x * x * x + 7n, P);
@@ -302,28 +305,42 @@ export function computeEIP3009StructHash(auth) {
   const buffer = new Uint8Array(32 * 7);
   buffer.set(TRANSFER_WITH_AUTH_TYPEHASH, 0);
 
-  // from
-  const fromBytes = hexToBytes(auth.from.toLowerCase());
+  // from (address - 20 bytes)
+  let fromHex = auth.from.startsWith("0x") ? auth.from.slice(2) : auth.from;
+  if (fromHex.length !== 40 || !/^[0-9a-fA-F]{40}$/.test(fromHex)) {
+    throw new Error(`Invalid from address: expected 20 hex bytes, got '${auth.from}'`);
+  }
+  const fromBytes = hexToBytes(fromHex.toLowerCase());
   buffer.set(hexToBytes(bytesToHex(fromBytes).padStart(64, "0")), 32);
 
-  // to
-  const toBytes = hexToBytes(auth.to.toLowerCase());
+  // to (address - 20 bytes)
+  let toHex = auth.to.startsWith("0x") ? auth.to.slice(2) : auth.to;
+  if (toHex.length !== 40 || !/^[0-9a-fA-F]{40}$/.test(toHex)) {
+    throw new Error(`Invalid to address: expected 20 hex bytes, got '${auth.to}'`);
+  }
+  const toBytes = hexToBytes(toHex.toLowerCase());
   buffer.set(hexToBytes(bytesToHex(toBytes).padStart(64, "0")), 64);
 
   // value (uint256)
   const valHex = BigInt(auth.value).toString(16).padStart(64, "0");
+  if (valHex.length > 64) throw new Error("value exceeds uint256 bounds");
   buffer.set(hexToBytes(valHex), 96);
 
   // validAfter (uint256)
   const validAfterHex = BigInt(auth.validAfter).toString(16).padStart(64, "0");
+  if (validAfterHex.length > 64) throw new Error("validAfter exceeds uint256 bounds");
   buffer.set(hexToBytes(validAfterHex), 128);
 
   // validBefore (uint256)
   const validBeforeHex = BigInt(auth.validBefore).toString(16).padStart(64, "0");
+  if (validBeforeHex.length > 64) throw new Error("validBefore exceeds uint256 bounds");
   buffer.set(hexToBytes(validBeforeHex), 160);
 
-  // nonce (bytes32)
+  // nonce (bytes32 - exact 32 bytes)
   let nonceHex = auth.nonce.startsWith("0x") ? auth.nonce.slice(2) : auth.nonce;
+  if (nonceHex.length > 64 || !/^[0-9a-fA-F]+$/.test(nonceHex)) {
+    throw new Error(`Invalid nonce: expected <= 32 hex bytes, got length ${nonceHex.length}`);
+  }
   nonceHex = nonceHex.padStart(64, "0");
   buffer.set(hexToBytes(nonceHex), 192);
 
@@ -384,6 +401,18 @@ export async function verifyEIP3009Signature(payload) {
     return { valid: false, error: "Missing authorization or signature object" };
   }
 
+  // 1. Time bounds verification (validAfter <= now < validBefore)
+  const now = payload.currentTime ? BigInt(payload.currentTime) : BigInt(Math.floor(Date.now() / 1000));
+  const validAfter = BigInt(authorization.validAfter);
+  const validBefore = BigInt(authorization.validBefore);
+
+  if (now < validAfter) {
+    return { valid: false, error: `Authorization not yet active: validAfter ${validAfter} > current time ${now}` };
+  }
+  if (now >= validBefore) {
+    return { valid: false, error: `Authorization expired: validBefore ${validBefore} <= current time ${now}` };
+  }
+
   let sigHex = signature.startsWith("0x") ? signature.slice(2) : signature;
   if (sigHex.length !== 130) {
     return { valid: false, error: `Invalid signature length: expected 65 bytes (130 hex chars), got ${sigHex.length}` };
@@ -398,9 +427,15 @@ export async function verifyEIP3009Signature(payload) {
   let v = parseInt(vHex, 16);
   if (v < 27) v += 27; // normalize 0/1 to 27/28
 
-  // Check s-value malleability
-  if (s > (N / 2n)) {
-    return { valid: false, error: "High-s signature rejected (malleability protection)" };
+  // 2. Strict r, s, v range verification
+  if (r <= 0n || r >= N) {
+    return { valid: false, error: "Invalid signature parameter r: must be in [1, N-1]" };
+  }
+  if (s <= 0n || s > (N / 2n)) {
+    return { valid: false, error: "Invalid signature parameter s: must be in [1, N/2] (malleability protection)" };
+  }
+  if (v !== 27 && v !== 28) {
+    return { valid: false, error: `Invalid signature recovery parameter v: expected 27 or 28, got ${v}` };
   }
 
   const networkKey = payload.network || "eip155:84532";
@@ -413,9 +448,14 @@ export async function verifyEIP3009Signature(payload) {
     verifyingContract: netConfig.usdcAddress
   };
 
-  const domainSeparator = computeDomainSeparator(domain);
-  const structHash = computeEIP3009StructHash(authorization);
-  const digest = computeEIP712Digest(domainSeparator, structHash);
+  let domainSeparator, structHash, digest;
+  try {
+    domainSeparator = computeDomainSeparator(domain);
+    structHash = computeEIP3009StructHash(authorization);
+    digest = computeEIP712Digest(domainSeparator, structHash);
+  } catch (err) {
+    return { valid: false, error: `Malformed struct or address: ${err.message}` };
+  }
 
   try {
     const pubKey = recoverPublicKey(digest, r, s, v);
