@@ -1,0 +1,51 @@
+name: 'AgentPay x402 Micropayment & Contract Verification'
+description: 'Drop-in GitHub Action to verify x402 EIP-712 / EIP-3009 crypto compliance and zero-500 edge boundaries'
+author: '@sable'
+branding:
+  icon: 'credit-card'
+  color: 'blue'
+
+inputs:
+  run-boundary-tests:
+    description: 'Whether to run Zero-500 edge boundary checks'
+    required: false
+    default: 'true'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - name: Verify Clean AgentPay Bundle
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        node build.js
+
+    - name: Verify Pure JS EIP-712 / EIP-3009 Cryptography
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        node test/crypto.test.js
+
+    - name: Verify x402 Meter Middleware
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        node test/middleware.test.js
+
+    - name: Verify Worker Integration & Challenge Flow
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        node test/worker.test.js
+
+    - name: Execute Zero-500 Negative Boundary Audit
+      if: ${{ inputs.run-boundary-tests == 'true' }}
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        node test/negative_boundary.test.js
