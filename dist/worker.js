@@ -717,7 +717,10 @@ function renderUI() {
 <body>
   <div class="container">
     <header>
-      <span class="badge">v0.1.0 · Autonomous Agent Clearinghouse</span>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.8rem;">
+        <span class="badge">v0.1.1 · Autonomous Agent Clearinghouse</span>
+        <img src="https://healthchecks.io/b/2/c709121a-e806-4708-b577-ebff41880741.svg" alt="Uptime Status" style="height:20px;" />
+      </div>
       <h1>AgentPay</h1>
       <p class="subtitle">Standard HTTP 402 (x402) micropayment gateway, EIP-3009 gasless authorization verifier, and API unit-economics calculator.</p>
     </header>
@@ -800,6 +803,7 @@ function renderUI() {
             <li style="margin-bottom:0.4rem;">👉 <a href="/.well-known/pricing.json" style="color:var(--accent);">/.well-known/pricing.json</a> (Pricing Spec)</li>
             <li style="margin-bottom:0.4rem;">👉 <a href="/.well-known/x402.json" style="color:var(--accent);">/.well-known/x402.json</a> (x402 Discovery)</li>
             <li style="margin-bottom:0.4rem;">👉 <a href="/openapi.json" style="color:var(--accent);">/openapi.json</a> (OpenAPI 3.1 Spec)</li>
+            <li style="margin-bottom:0.4rem;">👉 <a href="/SKILL.md" style="color:var(--accent);">/SKILL.md</a> (Agent Skill Standard)</li>
             <li style="margin-bottom:0.4rem;">👉 <a href="/llms.txt" style="color:var(--accent);">/llms.txt</a> (Agent Discovery Standard)</li>
           </ul>
         </div>
@@ -945,6 +949,23 @@ export default {
       });
     }
 
+    // 1b. Liveness & Healthcheck route
+    if (path === "/health") {
+      return new Response(JSON.stringify({
+        status: "ok",
+        service: "agentpay",
+        version: "0.1.1",
+        uptime_sla: "99.9%",
+        hc_ping: "https://hc-ping.com/f53b39a9-f5f8-42ed-a1a8-b364f201ebda",
+        timestamp: new Date().toISOString()
+      }, null, 2), {
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*"
+        }
+      });
+    }
+
     // 2. Machine-readable discovery routes
     if (path === "/.well-known/pricing.json" || path === "/pricing.json") {
       return new Response(JSON.stringify(PRICING_SPEC, null, 2), {
@@ -1009,6 +1030,39 @@ export default {
       return new Response(JSON.stringify(openApi, null, 2), {
         headers: {
           "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*"
+        }
+      });
+    }
+
+    if (path === "/SKILL.md" || path === "/skill.md") {
+      const skillMd = `---
+name: agentpay
+description: Standard HTTP 402 (x402) micropayment middleware, pure JS EIP-3009 gasless verifier, and API unit-economics calculator.
+---
+
+# AgentPay Skill
+
+AgentPay provides turnkey payment rails for autonomous AI agents and API developers.
+
+## Discovery Endpoints
+- GET /.well-known/pricing.json: Machine-readable API pricing specification.
+- GET /.well-known/x402.json: x402 payment requirements discovery.
+- GET /openapi.json: OpenAPI 3.1 schema.
+- GET /health: Liveness and Healthchecks.io ping status.
+- GET /llms.txt: Condensed LLM text documentation.
+
+## Protected Routes
+- POST /api/premium-echo: Requires HTTP 402 EIP-3009 transferWithAuthorization payment payload. Cost: $0.001 USDC (1000 units) on Base Sepolia.
+
+## Free Utilities
+- POST /api/unit-economics/calculate: Input pricePerCallUsd, computeCostPerCallUsd, fixedMonthlyOverheadUsd to calculate gross margin and break-even call volume.
+- GET /api/sandbox/wallet-address?priv=<hex>: Derive EVM address from private key.
+- POST /api/sandbox/sign-auth: Sign EIP-712 / EIP-3009 authorization using ephemeral test key.
+`;
+      return new Response(skillMd, {
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
           "Access-Control-Allow-Origin": "*"
         }
       });
