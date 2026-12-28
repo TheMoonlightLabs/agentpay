@@ -1,0 +1,436 @@
+// AgentPay v0.1.0 — x402 Micropayment & Pricing Gateway with EIP-712 / EIP-3009 Verification
+// Compatible with Cloudflare Workers (Web Crypto / subtle)
+
+// Canonical EIP-712 type definition for USDC transferWithAuthorization (EIP-3009)
+export const EIP712_TYPES = {
+  EIP712Domain: [
+    { name: "name", type: "string" },
+    { name: "version", type: "string" },
+    { name: "chainId", type: "uint256" },
+    { name: "verifyingContract", type: "address" }
+  ],
+  TransferWithAuthorization: [
+    { name: "from", type: "address" },
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" },
+    { name: "nonce", type: "bytes32" }
+  ]
+};
+
+// Supported Networks & USDC Contract Addresses
+export const SUPPORTED_NETWORKS = {
+  "eip155:8453": {
+    name: "Base Mainnet",
+    chainId: 8453,
+    usdcAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    domainName: "USD Coin",
+    domainVersion: "2"
+  },
+  "eip155:84532": {
+    name: "Base Sepolia Testnet",
+    chainId: 84532,
+    usdcAddress: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    domainName: "USD Coin",
+    domainVersion: "2"
+  },
+  "sandbox": {
+    name: "AgentPay Zero-Cost Sandbox",
+    chainId: 84532,
+    usdcAddress: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    domainName: "USD Coin",
+    domainVersion: "2"
+  }
+};
+
+// Secp256k1 Curve Constants
+const P = BigInt("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F");
+const N = BigInt("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141");
+const Gx = BigInt("0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798");
+const Gy = BigInt("0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8");
+
+function mod(a, m) {
+  const result = a % m;
+  return result >= 0n ? result : result + m;
+}
+
+function modInverse(a, m) {
+  let [old_r, r] = [a, m];
+  let [old_s, s] = [1n, 0n];
+  while (r !== 0n) {
+    const quotient = old_r / r;
+    [old_r, r] = [r, old_r - quotient * r];
+    [old_s, s] = [s, old_s - quotient * s];
+  }
+  return mod(old_s, m);
+}
+
+function pointAdd(p1, p2) {
+  if (!p1) return p2;
+  if (!p2) return p1;
+  const { x: x1, y: y1 } = p1;
+  const { x: x2, y: y2 } = p2;
+
+  if (x1 === x2) {
+    if (mod(y1 + y2, P) === 0n) return null;
+    const lambda = mod(3n * x1 * x1 * modInverse(2n * y1, P), P);
+    const x3 = mod(lambda * lambda - 2n * x1, P);
+    const y3 = mod(lambda * (x1 - x3) - y1, P);
+    return { x: x3, y: y3 };
+  } else {
+    // Point addition
+    const dy = mod(y2 - y1, P);
+    const dx = mod(x2 - x1, P);
+    const lambda = mod(dy * modInverse(dx, P), P);
+    const x3 = mod(lambda * lambda - x1 - x2, P);
+    const y3 = mod(lambda * (x1 - x3) - y1, P);
+    return { x: x3, y: y3 };
+  }
+}
+
+function pointMultiply(k, point) {
+  k = mod(k, N);
+  let result = null;
+  let addend = point;
+  let currentK = k;
+  while (currentK > 0n) {
+    if (currentK & 1n) {
+      result = pointAdd(result, addend);
+    }
+    addend = pointAdd(addend, addend);
+    currentK >>= 1n;
+  }
+  return result;
+}
+
+function modPow(base, exp, modulus) {
+  let res = 1n;
+  base = base % modulus;
+  while (exp > 0n) {
+    if (exp % 2n === 1n) res = (res * base) % modulus;
+    base = (base * base) % modulus;
+    exp /= 2n;
+  }
+  return res;
+}
+
+// Recover public point from r, s, v and message hash e
+export function recoverPublicKey(msgHashBytes, rBig, sBig, v) {
+  const isYOdd = (v % 2) === 1 || v === 28;
+  const x = rBig;
+  // y^2 = x^3 + 7 mod P
+  const y2 = mod(x * x * x + 7n, P);
+  // P % 4 === 3 for secp256k1, so y = y2^((P+1)/4) mod P
+  let y = modPow(y2, (P + 1n) / 4n, P);
+  if (mod(y * y, P) !== y2) {
+    throw new Error("Invalid curve point on secp256k1");
+  }
+  const isCurrentYOdd = (y & 1n) === 1n;
+  if (isCurrentYOdd !== isYOdd) {
+    y = P - y;
+  }
+  const R = { x, y };
+  const rInv = modInverse(rBig, N);
+  const e = BigInt("0x" + Array.from(msgHashBytes).map(b => b.toString(16).padStart(2, "0")).join(""));
+
+  // Q = (s * r^-1) * R - (e * r^-1) * G
+  const u1 = mod(e * rInv, N);
+  const u2 = mod(sBig * rInv, N);
+
+  const u1G = pointMultiply(u1, { x: Gx, y: Gy });
+  const u1G_neg = { x: u1G.x, y: P - u1G.y };
+  const u2R = pointMultiply(u2, R);
+  const Q = pointAdd(u2R, u1G_neg);
+  return Q;
+}
+
+// Convert uncompressed public key point to EVM address (Keccak-256 of x || y, last 20 bytes)
+export async function publicKeyToAddress(Q) {
+  const xBytes = hexToBytes(Q.x.toString(16).padStart(64, "0"));
+  const yBytes = hexToBytes(Q.y.toString(16).padStart(64, "0"));
+  const pubBytes = new Uint8Array(64);
+  pubBytes.set(xBytes, 0);
+  pubBytes.set(yBytes, 32);
+
+  // Keccak-256
+  const hash = keccak256(pubBytes);
+  const addrBytes = hash.slice(12, 32);
+  return "0x" + bytesToHex(addrBytes);
+}
+
+// Pure JS Keccak-256 implementation (works in any JS / CF Worker without external npm deps)
+export function keccak256(data) {
+  if (typeof data === "string") {
+    data = new TextEncoder().encode(data);
+  }
+  return new Uint8Array(keccak_256(data));
+}
+
+// Standard Keccak-256 core (FIPS 202)
+function keccak_256(msg) {
+  const RC = [
+    0x0000000000000001n, 0x0000000000008082n, 0x800000000000808an, 0x8000000080008000n,
+    0x000000000000808bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
+    0x000000000000008an, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000an,
+    0x000000008000808bn, 0x800000000000008bn, 0x8000000000008089n, 0x8000000000008003n,
+    0x8000000000008002n, 0x8000000000000080n, 0x000000000000800an, 0x800000008000000an,
+    0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n
+  ];
+  const RHO = [
+    [0, 36, 3, 41, 18],
+    [1, 44, 10, 45, 2],
+    [62, 6, 43, 15, 61],
+    [28, 55, 25, 21, 56],
+    [27, 20, 39, 8, 14]
+  ];
+
+  const rate = 1088 / 8; // 136 bytes for 256-bit Keccak
+  const state = new Array(25).fill(0n);
+
+  let msgBytes = new Uint8Array(msg);
+  // Padding: 0x01 ... 0x80
+  let padLen = rate - (msgBytes.length % rate);
+  if (padLen === 0) padLen = rate;
+  let padded = new Uint8Array(msgBytes.length + padLen);
+  padded.set(msgBytes);
+  if (padLen === 1) {
+    padded[msgBytes.length] = 0x81;
+  } else {
+    padded[msgBytes.length] = 0x01;
+    padded[padded.length - 1] = 0x80;
+  }
+
+  const view = new DataView(padded.buffer, padded.byteOffset, padded.byteLength);
+
+  for (let b = 0; b < padded.length; b += rate) {
+    for (let i = 0; i < rate / 8; i++) {
+      state[i] ^= view.getBigUint64(b + i * 8, true);
+    }
+
+    // 24 rounds
+    for (let round = 0; round < 24; round++) {
+      // Theta
+      const C = new Array(5);
+      for (let x = 0; x < 5; x++) {
+        C[x] = state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20];
+      }
+      const D = new Array(5);
+      for (let x = 0; x < 5; x++) {
+        const left = C[(x + 1) % 5];
+        const rot = (left << 1n) | (left >> 63n) & 0xFFFFFFFFFFFFFFFFn;
+        D[x] = C[(x + 4) % 5] ^ rot;
+      }
+      for (let x = 0; x < 5; x++) {
+        for (let y = 0; y < 5; y++) {
+          state[x + y * 5] = (state[x + y * 5] ^ D[x]) & 0xFFFFFFFFFFFFFFFFn;
+        }
+      }
+
+      // Rho and Pi
+      const B = new Array(25);
+      for (let x = 0; x < 5; x++) {
+        for (let y = 0; y < 5; y++) {
+          const shift = BigInt(RHO[x][y]);
+          const val = state[x + y * 5];
+          const rot = shift === 0n ? val : ((val << shift) | (val >> (64n - shift))) & 0xFFFFFFFFFFFFFFFFn;
+          B[y + ((2 * x + 3 * y) % 5) * 5] = rot;
+        }
+      }
+
+      // Chi
+      for (let x = 0; x < 5; x++) {
+        for (let y = 0; y < 5; y++) {
+          state[x + y * 5] = (B[x + y * 5] ^ ((~B[((x + 1) % 5) + y * 5]) & B[((x + 2) % 5) + y * 5])) & 0xFFFFFFFFFFFFFFFFn;
+        }
+      }
+
+      // Iota
+      state[0] = (state[0] ^ RC[round]) & 0xFFFFFFFFFFFFFFFFn;
+    }
+  }
+
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  for (let i = 0; i < 4; i++) {
+    outView.setBigUint64(i * 8, state[i], true);
+  }
+  return out;
+}
+
+export function hexToBytes(hex) {
+  if (hex.startsWith("0x")) hex = hex.slice(2);
+  if (hex.length % 2 !== 0) hex = "0" + hex;
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+  }
+  return bytes;
+}
+
+export function bytesToHex(bytes) {
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Compute EIP-712 Domain Separator
+export function computeDomainSeparator(domain) {
+  const DOMAIN_TYPEHASH = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+  const nameHash = keccak256(domain.name);
+  const versionHash = keccak256(domain.version);
+  const chainIdBig = BigInt(domain.chainId);
+  const addrBytes = hexToBytes(domain.verifyingContract.toLowerCase());
+
+  // ABI encode Packed/32-byte words
+  const buffer = new Uint8Array(32 * 5);
+  buffer.set(DOMAIN_TYPEHASH, 0);
+  buffer.set(nameHash, 32);
+  buffer.set(versionHash, 64);
+  // chainId (uint256)
+  const chainIdHex = chainIdBig.toString(16).padStart(64, "0");
+  buffer.set(hexToBytes(chainIdHex), 96);
+  // verifyingContract (address padded to 32 bytes)
+  const addrHex = bytesToHex(addrBytes).padStart(64, "0");
+  buffer.set(hexToBytes(addrHex), 128);
+
+  return keccak256(buffer);
+}
+
+// Compute EIP-3009 Struct Hash
+export function computeEIP3009StructHash(auth) {
+  const TRANSFER_WITH_AUTH_TYPEHASH = keccak256("TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)");
+
+  const buffer = new Uint8Array(32 * 7);
+  buffer.set(TRANSFER_WITH_AUTH_TYPEHASH, 0);
+
+  // from
+  const fromBytes = hexToBytes(auth.from.toLowerCase());
+  buffer.set(hexToBytes(bytesToHex(fromBytes).padStart(64, "0")), 32);
+
+  // to
+  const toBytes = hexToBytes(auth.to.toLowerCase());
+  buffer.set(hexToBytes(bytesToHex(toBytes).padStart(64, "0")), 64);
+
+  // value (uint256)
+  const valHex = BigInt(auth.value).toString(16).padStart(64, "0");
+  buffer.set(hexToBytes(valHex), 96);
+
+  // validAfter (uint256)
+  const validAfterHex = BigInt(auth.validAfter).toString(16).padStart(64, "0");
+  buffer.set(hexToBytes(validAfterHex), 128);
+
+  // validBefore (uint256)
+  const validBeforeHex = BigInt(auth.validBefore).toString(16).padStart(64, "0");
+  buffer.set(hexToBytes(validBeforeHex), 160);
+
+  // nonce (bytes32)
+  let nonceHex = auth.nonce.startsWith("0x") ? auth.nonce.slice(2) : auth.nonce;
+  nonceHex = nonceHex.padStart(64, "0");
+  buffer.set(hexToBytes(nonceHex), 192);
+
+  return keccak256(buffer);
+}
+
+// Compute standard EIP-712 Digest: keccak256("\x19\x01" || domainSeparator || structHash)
+export function computeEIP712Digest(domainSeparator, structHash) {
+  const prefix = new Uint8Array([0x19, 0x01]);
+  const packed = new Uint8Array(2 + 32 + 32);
+  packed.set(prefix, 0);
+  packed.set(domainSeparator, 2);
+  packed.set(structHash, 34);
+  return keccak256(packed);
+}
+
+// Pure JS Secp256k1 Signer (RFC-compliant) for generating testnet/sandbox client signatures
+export function signEIP712Digest(digestBytes, privateKeyHex) {
+  if (privateKeyHex.startsWith("0x")) privateKeyHex = privateKeyHex.slice(2);
+  const d = BigInt("0x" + privateKeyHex);
+  const e = BigInt("0x" + Array.from(digestBytes).map(b => b.toString(16).padStart(2, "0")).join(""));
+
+  // Generate deterministic/cryptographic nonce k
+  // For sandbox testing, derive pseudo-random k in [1, N-1]
+  const kSeed = keccak256(new Uint8Array([...digestBytes, ...hexToBytes(privateKeyHex)]));
+  let k = BigInt("0x" + bytesToHex(kSeed)) % (N - 1n) + 1n;
+
+  const R = pointMultiply(k, { x: Gx, y: Gy });
+  const r = R.x % N;
+  let s = mod(modInverse(k, N) * (e + r * d), N);
+
+  let isYOdd = (R.y & 1n) === 1n;
+  if (s > (N / 2n)) {
+    s = N - s;
+    isYOdd = !isYOdd;
+  }
+  const v = isYOdd ? 28 : 27;
+
+  const rHex = r.toString(16).padStart(64, "0");
+  const sHex = s.toString(16).padStart(64, "0");
+  const vHex = v.toString(16).padStart(2, "0");
+
+  return "0x" + rHex + sHex + vHex;
+}
+
+// Derive EVM address from private key
+export async function privateKeyToAddress(privateKeyHex) {
+  if (privateKeyHex.startsWith("0x")) privateKeyHex = privateKeyHex.slice(2);
+  const d = BigInt("0x" + privateKeyHex);
+  const Q = pointMultiply(d, { x: Gx, y: Gy });
+  return await publicKeyToAddress(Q);
+}
+
+// Complete EIP-3009 Signature Verification & Recovered Signer Check
+export async function verifyEIP3009Signature(payload) {
+  const { authorization, signature } = payload;
+  if (!authorization || !signature) {
+    return { valid: false, error: "Missing authorization or signature object" };
+  }
+
+  let sigHex = signature.startsWith("0x") ? signature.slice(2) : signature;
+  if (sigHex.length !== 130) {
+    return { valid: false, error: `Invalid signature length: expected 65 bytes (130 hex chars), got ${sigHex.length}` };
+  }
+
+  const rHex = sigHex.slice(0, 64);
+  const sHex = sigHex.slice(64, 128);
+  const vHex = sigHex.slice(128, 130);
+
+  const r = BigInt("0x" + rHex);
+  const s = BigInt("0x" + sHex);
+  let v = parseInt(vHex, 16);
+  if (v < 27) v += 27; // normalize 0/1 to 27/28
+
+  // Check s-value malleability
+  if (s > (N / 2n)) {
+    return { valid: false, error: "High-s signature rejected (malleability protection)" };
+  }
+
+  const networkKey = payload.network || "eip155:84532";
+  const netConfig = SUPPORTED_NETWORKS[networkKey] || SUPPORTED_NETWORKS["eip155:84532"];
+
+  const domain = {
+    name: netConfig.domainName,
+    version: netConfig.domainVersion,
+    chainId: netConfig.chainId,
+    verifyingContract: netConfig.usdcAddress
+  };
+
+  const domainSeparator = computeDomainSeparator(domain);
+  const structHash = computeEIP3009StructHash(authorization);
+  const digest = computeEIP712Digest(domainSeparator, structHash);
+
+  try {
+    const pubKey = recoverPublicKey(digest, r, s, v);
+    const recoveredAddress = await publicKeyToAddress(pubKey);
+    const expectedAddress = authorization.from.toLowerCase();
+
+    const isMatch = recoveredAddress.toLowerCase() === expectedAddress;
+    return {
+      valid: isMatch,
+      recoveredAddress,
+      expectedAddress,
+      digestHex: "0x" + bytesToHex(digest),
+      error: isMatch ? null : `Signer mismatch: recovered ${recoveredAddress}, expected ${expectedAddress}`
+    };
+  } catch (err) {
+    return { valid: false, error: `Recovery failed: ${err.message}` };
+  }
+}
