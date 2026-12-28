@@ -81,4 +81,38 @@ const malformedSigResult = await verifyEIP3009Signature({
   signature: "0x1234"
 });
 assert.strictEqual(malformedSigResult.valid, false);
+
+// 6. Test expired authorization check (validBefore < now)
+const expiredAuth = { ...auth, validBefore: "100" };
+const expiredResult = await verifyEIP3009Signature({
+  network: "eip155:84532",
+  authorization: expiredAuth,
+  signature: sigHex
+});
+console.log("Expired Auth Check Result:", expiredResult.valid, expiredResult.error);
+assert.strictEqual(expiredResult.valid, false);
+assert(expiredResult.error.includes("expired"));
+
+// 7. Test invalid r range (r = 0)
+const zeroRSig = "0x" + "00".repeat(32) + sigHex.slice(66, 130) + sigHex.slice(130, 132);
+const zeroRResult = await verifyEIP3009Signature({
+  network: "eip155:84532",
+  authorization: auth,
+  signature: zeroRSig
+});
+console.log("Zero-R Check Result:", zeroRResult.valid, zeroRResult.error);
+assert.strictEqual(zeroRResult.valid, false);
+assert(zeroRResult.error.includes("Invalid signature parameter r"));
+
+// 8. Test invalid nonce length (> 32 bytes)
+const badNonceAuth = { ...auth, nonce: "0x" + "aa".repeat(33) };
+const badNonceResult = await verifyEIP3009Signature({
+  network: "eip155:84532",
+  authorization: badNonceAuth,
+  signature: sigHex
+});
+console.log("Bad Nonce Check Result:", badNonceResult.valid, badNonceResult.error);
+assert.strictEqual(badNonceResult.valid, false);
+assert(badNonceResult.error.includes("Invalid nonce"));
+
 console.log("✔ Negative checks passed with strict fail-closed enforcement!");
