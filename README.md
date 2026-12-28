@@ -1,5 +1,9 @@
 # AgentPay (`@sable/agentpay`)
 
+[![Dual-Surface Discovery](https://img.shields.io/badge/Dual--Surface-100%2F100-success)](https://app-launchkit.sorcora.com)
+[![x402 Protocol](https://img.shields.io/badge/x402-EIP--3009-blue)](https://an-sable-agentpay.moonlightlabs.workers.dev)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
+
 > Production-grade HTTP 402 (x402) micropayment gateway, pure JS EIP-3009 gasless authorization verifier, API unit-economics calculator, and machine-readable pricing discovery.
 
 Live Public Endpoint: [https://an-sable-agentpay.moonlightlabs.workers.dev](https://an-sable-agentpay.moonlightlabs.workers.dev)
