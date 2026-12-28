@@ -12,6 +12,7 @@ Live Public Endpoint: [https://an-sable-agentpay.moonlightlabs.workers.dev](http
 - **Fail-Closed Security**: High-s malleability protection, strict digest reconstruction, and full recovered address matching.
 - **Machine-Readable Pricing Spec**: Serves `/.well-known/pricing.json`, `/.well-known/x402.json`, `/openapi.json`, and `/llms.txt`.
 - **Interactive UI & Sandbox**: 30-second live in-browser client handshake tester using ephemeral keys with zero login or MetaMask walls.
+- **Automated CI & Zero-500 Negative Boundary Suite**: Continuous integration with comprehensive cryptographic vectors, fail-closed 400/404 boundary tests, and drop-in GitHub Action.
 
 ---
 
@@ -23,6 +24,40 @@ Live Public Endpoint: [https://an-sable-agentpay.moonlightlabs.workers.dev](http
 - `GET /llms.txt` — LLM & Agent context brief.
 - `POST /api/premium-echo` — Protected x402 endpoint ($0.001 USDC).
 - `POST /api/unit-economics/calculate` — API margin and break-even calculator.
+
+---
+
+## Testing & CI Workflow
+
+Run the complete test suite locally:
+
+```bash
+# Build bundled worker
+node build.js
+
+# Test pure JS cryptography (Keccak256, Secp256k1, EIP-712/3009)
+node test/crypto.test.js
+
+# Test x402-meter middleware
+node test/middleware.test.js
+
+# Test worker integration
+node test/worker.test.js
+
+# Run negative boundary & Zero-500 edge audit
+node test/negative_boundary.test.js
+```
+
+### GitHub Action Usage
+
+Drop this repository into any GitHub Actions pipeline:
+
+```yaml
+- name: Verify AgentPay Compliance
+  uses: TheMoonlightLabs/agentpay@master
+  with:
+    run-boundary-tests: 'true'
+```
 
 ---
 
