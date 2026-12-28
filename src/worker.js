@@ -508,8 +508,18 @@ export default {
       });
     }
 
-    // 1. Interactive UI root & demo
+    // 1. Interactive UI root & demo (Strictly GET / HEAD)
     if (path === "/" || path === "/demo") {
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response(JSON.stringify({ error: "Method Not Allowed", message: "Root endpoint only accepts GET/HEAD requests" }), {
+          status: 405,
+          headers: {
+            "Content-Type": "application/json",
+            "Allow": "GET, HEAD",
+            "Access-Control-Allow-Origin": "*"
+          }
+        });
+      }
       return new Response(renderUI(), {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
@@ -769,11 +779,18 @@ USDC contract on Base Sepolia: 0x036CbD53842c5426634e7929541eC2318f3dCF7e
         });
       }
 
-      // Parse echo payload
+      // Parse echo payload safely handling null, array, string or invalid JSON
       let reqBody = {};
       try {
-        reqBody = await request.json();
-      } catch (e) {}
+        const parsed = await request.json();
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          reqBody = parsed;
+        } else if (parsed !== null && parsed !== undefined) {
+          reqBody = { value: parsed };
+        }
+      } catch (e) {
+        reqBody = {};
+      }
 
       return new Response(JSON.stringify({
         ok: true,
@@ -799,7 +816,23 @@ USDC contract on Base Sepolia: 0x036CbD53842c5426634e7929541eC2318f3dCF7e
     // 5. Unit Economics Calculator API
     if (path === "/api/unit-economics/calculate" && method === "POST") {
       try {
-        const input = await request.json();
+        let input;
+        try {
+          input = await request.json();
+        } catch (err) {
+          return new Response(JSON.stringify({ error: "Invalid JSON body" }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+          return new Response(JSON.stringify({ error: "Expected JSON object input" }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+
         const pricePerCall = Number(input.pricePerCallUsd) || 0;
         const computeCostPerCall = Number(input.computeCostPerCallUsd) || 0;
         const fixedMonthlyOverhead = Number(input.fixedMonthlyOverheadUsd) || 0;
