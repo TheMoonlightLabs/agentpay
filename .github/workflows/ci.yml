@@ -1,0 +1,35 @@
+name: AgentPay CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+jobs:
+  test:
+    name: Pure JS Cryptography & Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify Clean Build
+        run: node build.js
+
+      - name: Run Secp256k1 & Keccak256 Cryptographic Tests
+        run: node test/crypto.test.js
+
+      - name: Run x402 Middleware Boundary Tests
+        run: node test/middleware.test.js
+
+      - name: Run Bundled Worker Integration & Fail-Closed Tests
+        run: node test/worker.test.js
+
+      - name: Run Negative & Zero-500 Edge Boundary Audit
+        run: node test/negative_boundary.test.js
