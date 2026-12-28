@@ -165,8 +165,19 @@ function modPow(base, exp, modulus) {
   return res;
 }
 
-// Recover public point from r, s, v and message hash e
+// Recover public point from r, s, v and message hash e with strict bounds & malleability enforcement
 export function recoverPublicKey(msgHashBytes, rBig, sBig, v) {
+  // 1. Strict bounds & low-s malleability defense (BIP-62 / EIP-2)
+  if (typeof rBig !== "bigint" || rBig <= 0n || rBig >= N) {
+    throw new Error("Invalid signature parameter r: must be in [1, N-1]");
+  }
+  if (typeof sBig !== "bigint" || sBig <= 0n || sBig > (N / 2n)) {
+    throw new Error("Invalid signature parameter s: must be in [1, N/2] (malleability protection)");
+  }
+  if (v !== 27 && v !== 28 && v !== 0 && v !== 1) {
+    throw new Error(`Invalid signature recovery parameter v: expected 27, 28, 0, or 1, got ${v}`);
+  }
+
   // In Ethereum: v is 27 or 28 (or normalized from 0 or 1).
   // v = 27 (or 0) corresponds to even y (isYOdd = false).
   // v = 28 (or 1) corresponds to odd y (isYOdd = true).
@@ -463,7 +474,18 @@ export async function verifyEIP3009Signature(payload) {
     return { valid: false, error: `Authorization expired: validBefore ${validBefore} <= current time ${now}` };
   }
 
-  let sigHex = signature.startsWith("0x") ? signature.slice(2) : signature;
+  let sigHex;
+  if (typeof signature === "string") {
+    sigHex = signature.startsWith("0x") ? signature.slice(2) : signature;
+  } else if (signature && typeof signature === "object") {
+    const rRaw = (signature.r || "").startsWith("0x") ? signature.r.slice(2) : (signature.r || "");
+    const sRaw = (signature.s || "").startsWith("0x") ? signature.s.slice(2) : (signature.s || "");
+    const vVal = Number(signature.v);
+    const vHex = (vVal >= 27 ? vVal : vVal + 27).toString(16).padStart(2, "0");
+    sigHex = rRaw.padStart(64, "0") + sRaw.padStart(64, "0") + vHex;
+  } else {
+    return { valid: false, error: "Invalid signature parameter" };
+  }
   if (sigHex.length !== 130) {
     return { valid: false, error: `Invalid signature length: expected 65 bytes (130 hex chars), got ${sigHex.length}` };
   }
