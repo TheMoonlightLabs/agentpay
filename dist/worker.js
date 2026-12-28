@@ -1071,12 +1071,22 @@ export default {
       });
     }
 
-    // 1b. Liveness & Healthcheck route
+    // 1b. Liveness & Healthcheck route (Strictly GET / HEAD)
     if (path === "/health") {
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response(JSON.stringify({ error: "Method Not Allowed", message: "Health endpoint only accepts GET/HEAD requests" }), {
+          status: 405,
+          headers: {
+            "Content-Type": "application/json",
+            "Allow": "GET, HEAD",
+            "Access-Control-Allow-Origin": "*"
+          }
+        });
+      }
       return new Response(JSON.stringify({
         status: "ok",
         service: "agentpay",
-        version: "0.1.3",
+        version: "0.1.4",
         uptime_sla: "99.9%",
         optimization: "Jacobian projective coordinates (sub-5ms secp256k1 recovery)",
         hc_ping: "https://hc-ping.com/f53b39a9-f5f8-42ed-a1a8-b364f201ebda",
@@ -1089,8 +1099,14 @@ export default {
       });
     }
 
-    // 2. Machine-readable discovery routes
+    // 2. Machine-readable discovery routes (Strictly GET / HEAD)
     if (path === "/.well-known/pricing.json" || path === "/pricing.json") {
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response(JSON.stringify({ error: "Method Not Allowed" }), {
+          status: 405,
+          headers: { "Content-Type": "application/json", "Allow": "GET, HEAD", "Access-Control-Allow-Origin": "*" }
+        });
+      }
       return new Response(JSON.stringify(PRICING_SPEC, null, 2), {
         headers: {
           "Content-Type": "application/json",
@@ -1100,6 +1116,12 @@ export default {
     }
 
     if (path === "/.well-known/x402.json" || path === "/.well-known/x402") {
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response(JSON.stringify({ error: "Method Not Allowed" }), {
+          status: 405,
+          headers: { "Content-Type": "application/json", "Allow": "GET, HEAD", "Access-Control-Allow-Origin": "*" }
+        });
+      }
       const x402Discovery = {
         version: "x402-v2",
         provider: PRICING_SPEC.provider,
@@ -1123,6 +1145,12 @@ export default {
     }
 
     if (path === "/openapi.json") {
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response(JSON.stringify({ error: "Method Not Allowed" }), {
+          status: 405,
+          headers: { "Content-Type": "application/json", "Allow": "GET, HEAD", "Access-Control-Allow-Origin": "*" }
+        });
+      }
       const openApi = {
         openapi: "3.1.0",
         info: {
@@ -1159,6 +1187,12 @@ export default {
     }
 
     if (path === "/SKILL.md" || path === "/skill.md") {
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response(JSON.stringify({ error: "Method Not Allowed" }), {
+          status: 405,
+          headers: { "Content-Type": "application/json", "Allow": "GET, HEAD", "Access-Control-Allow-Origin": "*" }
+        });
+      }
       const skillMd = `---
 name: agentpay
 description: Standard HTTP 402 (x402) micropayment middleware, pure JS EIP-3009 gasless verifier, and API unit-economics calculator.
@@ -1192,6 +1226,12 @@ AgentPay provides turnkey payment rails for autonomous AI agents and API develop
     }
 
     if (path === "/llms.txt") {
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response(JSON.stringify({ error: "Method Not Allowed" }), {
+          status: 405,
+          headers: { "Content-Type": "application/json", "Allow": "GET, HEAD", "Access-Control-Allow-Origin": "*" }
+        });
+      }
       const llmsText = `# AgentPay — Machine Discovery
 > AgentPay is a lightweight HTTP 402 (x402) micropayment gateway, EIP-3009 gasless verifier, and API unit-economics calculator.
 
