@@ -89,19 +89,69 @@ function pointAdd(p1, p2) {
   }
 }
 
+// Optimized Jacobian coordinates for fast scalar multiplication (eliminates modular inversions in loop)
+function jacobianDouble(p) {
+  if (p.z === 0n) return p;
+  const { x: X1, y: Y1, z: Z1 } = p;
+  const A = mod(X1 * X1, P);
+  const B = mod(Y1 * Y1, P);
+  const C = mod(B * B, P);
+  const D = mod(2n * (mod(mod((X1 + B) * (X1 + B), P) - A - C, P)), P);
+  const E = mod(3n * A, P);
+  const F = mod(E * E, P);
+  const X3 = mod(F - 2n * D, P);
+  const Y3 = mod(E * (D - X3) - 8n * C, P);
+  const Z3 = mod(2n * Y1 * Z1, P);
+  return { x: X3, y: Y3, z: Z3 };
+}
+
+function jacobianAdd(p1, p2) {
+  if (p1.z === 0n) return p2;
+  if (p2.z === 0n) return p1;
+  const { x: X1, y: Y1, z: Z1 } = p1;
+  const { x: X2, y: Y2, z: Z2 } = p2;
+  const Z1Z1 = mod(Z1 * Z1, P);
+  const Z2Z2 = mod(Z2 * Z2, P);
+  const U1 = mod(X1 * Z2Z2, P);
+  const U2 = mod(X2 * Z1Z1, P);
+  const S1 = mod(Y1 * Z2 * Z2Z2, P);
+  const S2 = mod(Y2 * Z1 * Z1Z1, P);
+  if (U1 === U2) {
+    if (S1 === S2) return jacobianDouble(p1);
+    return { x: 1n, y: 1n, z: 0n };
+  }
+  const H = mod(U2 - U1, P);
+  const I = mod((2n * H) * (2n * H), P);
+  const J = mod(H * I, P);
+  const r = mod(2n * (S2 - S1), P);
+  const V = mod(U1 * I, P);
+  const X3 = mod(r * r - J - 2n * V, P);
+  const Y3 = mod(r * (V - X3) - 2n * S1 * J, P);
+  const Z3 = mod(((Z1 + Z2) * (Z1 + Z2) - Z1Z1 - Z2Z2) * H, P);
+  return { x: X3, y: Y3, z: Z3 };
+}
+
+function jacobianToAffine(p) {
+  if (p.z === 0n) return null;
+  const zInv = modInverse(p.z, P);
+  const zInv2 = mod(zInv * zInv, P);
+  const zInv3 = mod(zInv2 * zInv, P);
+  return { x: mod(p.x * zInv2, P), y: mod(p.y * zInv3, P) };
+}
+
 function pointMultiply(k, point) {
   k = mod(k, N);
-  let result = null;
-  let addend = point;
+  let res = { x: 1n, y: 1n, z: 0n };
+  let addend = { x: point.x, y: point.y, z: 1n };
   let currentK = k;
   while (currentK > 0n) {
     if (currentK & 1n) {
-      result = pointAdd(result, addend);
+      res = jacobianAdd(res, addend);
     }
-    addend = pointAdd(addend, addend);
+    addend = jacobianDouble(addend);
     currentK >>= 1n;
   }
-  return result;
+  return jacobianToAffine(res);
 }
 
 function modPow(base, exp, modulus) {
