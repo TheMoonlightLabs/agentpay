@@ -533,8 +533,9 @@ export default {
       return new Response(JSON.stringify({
         status: "ok",
         service: "agentpay",
-        version: "0.1.1",
+        version: "0.1.3",
         uptime_sla: "99.9%",
+        optimization: "Jacobian projective coordinates (sub-5ms secp256k1 recovery)",
         hc_ping: "https://hc-ping.com/f53b39a9-f5f8-42ed-a1a8-b364f201ebda",
         timestamp: new Date().toISOString()
       }, null, 2), {
