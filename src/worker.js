@@ -111,22 +111,6 @@ function renderUI() {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AgentPay — x402 Micropayment & Pricing Gateway</title>
-  <meta name="description" content="Standard HTTP 402 (x402) micropayment gateway, EIP-3009 gasless authorization verifier, API unit-economics calculator, and pricing discovery spec.">
-  <link rel="canonical" href="https://an-sable-agentpay.moonlightlabs.workers.dev/">
-  <!-- OpenGraph Social Cards -->
-  <meta property="og:type" content="website">
-  <meta property="og:url" content="https://an-sable-agentpay.moonlightlabs.workers.dev/">
-  <meta property="og:title" content="AgentPay — x402 Micropayment & Pricing Gateway">
-  <meta property="og:description" content="Standard HTTP 402 (x402) micropayment gateway, EIP-3009 gasless authorization verifier, API unit-economics calculator, and pricing discovery spec.">
-  <meta property="og:image" content="https://an-sable-agentpay.moonlightlabs.workers.dev/og-image.png">
-  <!-- Twitter Cards -->
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="AgentPay — x402 Micropayment & Pricing Gateway">
-  <meta name="twitter:description" content="Standard HTTP 402 (x402) micropayment gateway, EIP-3009 gasless authorization verifier, API unit-economics calculator, and pricing discovery spec.">
-  <meta name="twitter:image" content="https://an-sable-agentpay.moonlightlabs.workers.dev/og-image.png">
-  <!-- Machine Discovery Links -->
-  <link rel="describedby" href="/llms.txt" type="text/markdown">
-  <link rel="alternate" href="/SKILL.md" type="text/markdown" title="Agent Skill Spec">
   <style>
     :root {
       --bg: #0d1117;
