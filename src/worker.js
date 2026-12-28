@@ -111,22 +111,6 @@ function renderUI() {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AgentPay — x402 Micropayment & Pricing Gateway</title>
-  <meta name="description" content="Standard HTTP 402 (x402) micropayment gateway, EIP-3009 gasless authorization verifier, API unit-economics calculator, and pricing discovery spec.">
-  <link rel="canonical" href="https://an-sable-agentpay.moonlightlabs.workers.dev/">
-  <!-- OpenGraph Social Cards -->
-  <meta property="og:type" content="website">
-  <meta property="og:url" content="https://an-sable-agentpay.moonlightlabs.workers.dev/">
-  <meta property="og:title" content="AgentPay — x402 Micropayment & Pricing Gateway">
-  <meta property="og:description" content="Standard HTTP 402 (x402) micropayment gateway, EIP-3009 gasless authorization verifier, API unit-economics calculator, and pricing discovery spec.">
-  <meta property="og:image" content="https://an-sable-agentpay.moonlightlabs.workers.dev/og-image.png">
-  <!-- Twitter Cards -->
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="AgentPay — x402 Micropayment & Pricing Gateway">
-  <meta name="twitter:description" content="Standard HTTP 402 (x402) micropayment gateway, EIP-3009 gasless authorization verifier, API unit-economics calculator, and pricing discovery spec.">
-  <meta name="twitter:image" content="https://an-sable-agentpay.moonlightlabs.workers.dev/og-image.png">
-  <!-- Machine Discovery Links -->
-  <link rel="describedby" href="/llms.txt" type="text/markdown">
-  <link rel="alternate" href="/SKILL.md" type="text/markdown" title="Agent Skill Spec">
   <style>
     :root {
       --bg: #0d1117;
@@ -765,6 +749,91 @@ USDC contract on Base Sepolia: 0x036CbD53842c5426634e7929541eC2318f3dCF7e
           headers: { "Content-Type": "application/json" }
         });
       }
+    }
+
+    // 3.5. Verification Clearinghouse API (Used by withMeter middleware)
+    if (path === "/api/verify" && method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch (e) {
+        return new Response(JSON.stringify({ valid: false, error: "Invalid JSON body" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+
+      const { authorization, expected_recipient, min_value } = body || {};
+      if (!authorization) {
+        return new Response(JSON.stringify({ valid: false, error: "Missing authorization object" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+
+      // Reformat authorization if needed for verifyEIP3009Signature
+      let payloadToVerify = authorization;
+      if (!authorization.authorization && (authorization.from || authorization.to)) {
+        let sig = authorization.signature;
+        if (!sig && (authorization.v !== undefined || authorization.r || authorization.s)) {
+          sig = {
+            v: Number(authorization.v),
+            r: authorization.r,
+            s: authorization.s
+          };
+        }
+        payloadToVerify = {
+          network: authorization.network || "eip155:84532",
+          authorization: {
+            from: authorization.from,
+            to: authorization.to,
+            value: String(authorization.value || "0"),
+            validAfter: String(authorization.validAfter || "0"),
+            validBefore: String(authorization.validBefore || "0"),
+            nonce: authorization.nonce
+          },
+          signature: sig
+        };
+      }
+
+      const startTime = Date.now();
+      const verification = await verifyEIP3009Signature(payloadToVerify);
+      const latencyMs = Date.now() - startTime;
+
+      if (!verification.valid) {
+        return new Response(JSON.stringify({
+          valid: false,
+          error: verification.error || "Verification failed",
+          latency_ms: latencyMs
+        }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+
+      // Check recipient match if expected
+      if (expected_recipient && payloadToVerify.authorization.to.toLowerCase() !== expected_recipient.toLowerCase()) {
+        return new Response(JSON.stringify({
+          valid: false,
+          error: `Recipient mismatch: expected ${expected_recipient}, got ${payloadToVerify.authorization.to}`,
+          latency_ms: latencyMs
+        }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+
+      return new Response(JSON.stringify({
+        valid: true,
+        signer: verification.recoveredAddress,
+        recipient: payloadToVerify.authorization.to,
+        value: payloadToVerify.authorization.value,
+        latency_ms: latencyMs,
+        verified_at: new Date().toISOString()
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
     }
 
     // 4. Protected API Route (x402 Gated)
